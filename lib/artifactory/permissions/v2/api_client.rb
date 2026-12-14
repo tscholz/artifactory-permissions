@@ -43,7 +43,8 @@ module Artifactory
         end
 
         def put(path, data)
-          perform Net::HTTP::Put.new(uri_for(path), headers).tap { |request| request.body = data.to_json }
+          perform Net::HTTP::Put.new(uri_for(path), headers)
+                                .tap { |request| request.body = data.to_json }
         end
 
         private
@@ -58,14 +59,16 @@ module Artifactory
         def send_request(request)
           uri = request.uri
 
-          Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https") { |http| http.request request }
+          Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https") do |http|
+            http.request request
+          end
         end
 
         # Client errors carry Artifactory's messages. Anything else unexpected,
         # server errors and redirects included, raises through Net::HTTPResponse#value.
         def handle_response(response)
           case response
-          when Net::HTTPSuccess     then [:ok, parsed_body(response)]
+          when Net::HTTPSuccess then [:ok, parsed_body(response)]
           when Net::HTTPClientError then [:error, parsed_body(response).fetch("errors")]
           else response.value
           end
