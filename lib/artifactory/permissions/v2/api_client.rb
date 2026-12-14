@@ -1,13 +1,11 @@
 require "cgi"
-require "httparty"
 require "json"
+require "net/http"
 
 module Artifactory
   module Permissions
     module V2
       class ApiClient
-        include HTTParty
-
         HTTP_ERRORS = [
           EOFError,
           Errno::ECONNRESET,
@@ -41,47 +39,53 @@ module Artifactory
         end
 
         def get(path)
-          response = self.class.get uri_for(path), headers: headers
-
-          handle_response response
-        rescue *handled_errors => err
-          raise FatalError, err.message
+          perform Net::HTTP::Get.new(uri_for(path), headers)
         end
 
         def put(path, data)
-          response = self.class.put uri_for(path),
-                                    body:    data.to_json,
-                                    headers: headers
-
-          handle_response response
-        rescue *handled_errors => err
-          raise FatalError, err.message
+          perform Net::HTTP::Put.new(uri_for(path), headers)
+                                .tap { |request| request.body = data.to_json }
         end
 
         private
 
-        # Informational responses (100–199),
-        # Successful responses (200–299),
-        # Redirects (300–399),
-        # Client errors (400–499),
-        # and Server errors (500–599).
-        def handle_response(response)
-          response.success? ? [:ok, response.parsed_response] : [:error, handle_none_success!(response)]
+        def perform(request)
+          handle_response send_request(request)
+        rescue *handled_errors => err
+          raise FatalError, err.message
         end
 
-        def handle_none_success!(response)
-          case response
-          when :client_error?.to_proc
-            response.parsed_response.fetch "errors"
-          when :server_error?
-            raise FatalError, response.body
-          else
-            response.error!
+        # Net::HTTP takes the proxy from http_proxy and no_proxy in the environment.
+        def send_request(request)
+          uri = request.uri
+
+          Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https") do |http|
+            http.request request
           end
         end
 
+        # Client errors carry Artifactory's messages. Anything else unexpected,
+        # server errors and redirects included, raises through Net::HTTPResponse#value.
+        def handle_response(response)
+          case response
+          when Net::HTTPSuccess then [:ok, parsed_body(response)]
+          when Net::HTTPClientError then [:error, parsed_body(response).fetch("errors")]
+          else response.value
+          end
+        end
+
+        def parsed_body(response)
+          return if response.body.to_s.empty?
+
+          json?(response) ? JSON.parse(response.body) : response.body
+        end
+
+        def json?(response)
+          response.content_type.to_s.include? "json"
+        end
+
         def uri_for(path)
-          File.join endpoint, path
+          URI File.join(endpoint, path)
         end
 
         def headers

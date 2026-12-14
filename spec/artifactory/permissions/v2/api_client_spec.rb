@@ -29,6 +29,15 @@ RSpec.describe Artifactory::Permissions::V2::ApiClient do
       }.to raise_error Artifactory::Permissions::FatalError, "500 \"Internal Server Error\""
     end
 
+    it "raises on redirects instead of following them" do
+      stub_request(:get, "#{endpoint}/api/v2/security/permissions")
+        .to_return(status: [302, "Found"], headers: { "Location" => "https://elsewhere.example.org/" })
+
+      expect {
+        client.list_permissions
+      }.to raise_error Artifactory::Permissions::FatalError, "302 \"Found\""
+    end
+
     it "raises on timeouts" do
       stub_request(:get, "#{endpoint}/api/v2/security/permissions")
         .to_timeout
